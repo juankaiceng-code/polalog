@@ -1,0 +1,1237 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PolaLog - Retro Polaroid Journal</title>
+
+    <!-- React & ReactDOM -->
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+
+    <!-- Babel for JSX -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <!-- html2canvas -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Caveat:wght@400;700&family=VT323&family=Inter:wght@400;600&family=Ma+Shan+Zheng&family=Zhi+Mang+Xing&display=swap"
+        rel="stylesheet">
+
+    <!-- Import Map for GenAI -->
+    <script type="importmap">
+        {
+            "imports": {
+                "@google/genai": "https://esm.run/@google/genai"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import { GoogleGenAI } from "@google/genai";
+        window.GoogleGenAI = GoogleGenAI;
+    </script>
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        cream: '#FDFBF7',
+                        retroYellow: '#FFC857',
+                        retroCoral: '#E9724C',
+                        retroMint: '#86BBD8',
+                        retroDark: '#2E2E2E',
+                    },
+                    fontFamily: {
+                        hand: ['Caveat', 'Ma Shan Zheng', 'Zhi Mang Xing', 'cursive'],
+                        mono: ['VT323', 'monospace'],
+                        sans: ['Inter', 'sans-serif'],
+                    },
+                    backgroundImage: {
+                        'noise': "url('data:image/svg+xml,%3Csvg viewBox=%220 0 200 200%22 xmlns=%22http://www.w3.org/2000/svg%22%3E%3Cfilter id=%22noiseFilter%22%3E%3CfeTurbulence type=%22fractalNoise%22 baseFrequency=%220.65%22 numOctaves=%223%22 stitchTiles=%22stitch%22/%3E%3C/filter%3E%3Crect width=%22100%25%22 height=%22100%25%22 filter=%22url(%23noiseFilter)%22 opacity=%220.05%22/%3E%3C/svg%3E')",
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        body {
+            background-color: #FDFBF7;
+        }
+
+        /* 3D Flip Utilities */
+        .perspective-1000 {
+            perspective: 1000px;
+        }
+
+        .transform-style-3d {
+            transform-style: preserve-3d;
+        }
+
+        .backface-hidden {
+            backface-visibility: hidden;
+            -webkit-backface-visibility: hidden;
+        }
+
+        .rotate-y-180 {
+            transform: rotateY(180deg);
+        }
+
+        /* Ruled Paper Lines */
+        .ruled-paper {
+            background-image: linear-gradient(#999 1px, transparent 1px);
+            background-size: 100% 1.5em;
+            line-height: 1.5em;
+        }
+
+        /* Custom Scrollbar */
+        ::-webkit-scrollbar {
+            width: 8px;
+        }
+
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+
+        ::-webkit-scrollbar-thumb {
+            background: #E9724C;
+            border-radius: 4px;
+        }
+
+        /* Washi Tape Effect */
+        .washi-tape {
+            background-color: rgba(255, 200, 87, 0.8);
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+            mask-image: url("data:image/svg+xml,%3Csvg width='200' height='50' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M0 0 L200 2 L198 48 L2 50 Z' fill='black'/%3E");
+            -webkit-mask-image: url("data:image/svg+xml,%3Csvg width='200' height='50' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M0 0 L200 2 L198 48 L2 50 Z' fill='black'/%3E");
+        }
+
+        /* Hide scrollbar for textarea but keep functionality */
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+    </style>
+</head>
+
+<body class="bg-cream text-retroDark font-sans min-h-screen relative overflow-x-hidden">
+    <!-- Noise Overlay -->
+    <div class="fixed inset-0 bg-noise pointer-events-none z-0"></div>
+
+    <div id="root" class="relative z-10"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+        const { createRoot } = ReactDOM;
+
+        // --- API Helper ---
+        const PolaLogAPI = {
+            async fetchCards() {
+                const res = await fetch('/api/cards');
+                if (!res.ok) throw new Error('Failed to fetch cards');
+                return res.json();
+            },
+            async createCard(card) {
+                const res = await fetch('/api/cards', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(card),
+                });
+                if (!res.ok) throw new Error('Failed to save card');
+                return res.json();
+            },
+            async deleteCard(id) {
+                const res = await fetch(`/api/cards/${id}`, { method: 'DELETE' });
+                if (!res.ok) throw new Error('Failed to delete card');
+                return res.json();
+            },
+        };
+
+        // --- Constants & Helpers ---
+
+        const FILTERS = [
+            { name: 'Normal', class: '' },
+            { name: 'Sepia', class: 'sepia contrast-110' },
+            { name: 'B&W', class: 'grayscale contrast-125' },
+            { name: 'Vintage', class: 'sepia-[.5] contrast-125 brightness-110 saturate-150' },
+            { name: 'Cool', class: 'hue-rotate-15 contrast-110' },
+            { name: 'Noir', class: 'grayscale contrast-150 brightness-90' },
+            { name: 'Sunburst', class: 'brightness-110 contrast-110 sepia-[.3] saturate-150' },
+            { name: 'Fade', class: 'brightness-110 contrast-90 saturate-50' },
+            { name: 'Drama', class: 'contrast-125 saturate-110 sepia-[.2]' },
+        ];
+
+
+
+        const formatDate = () => {
+            const d = new Date();
+            const day = String(d.getDate()).padStart(2, '0');
+            const month = String(d.getMonth() + 1).padStart(2, '0');
+            const year = String(d.getFullYear()).slice(-2);
+            return `${day} ${month} ${year}`;
+        };
+
+        const generateId = () => Math.random().toString(36).substr(2, 9);
+
+        // --- Components ---
+
+        // 1. Polaroid Card Component
+        const PolaroidCard = ({
+            data,
+            isFlipped,
+            onFlip,
+            isEditable = false,
+            onChange,
+            className = "",
+            style = {},
+            isDrawing = false,
+            onStickerMove
+        }) => {
+            const cardRef = useRef(null);
+            const canvasRef = useRef(null);
+            const [downloading, setDownloading] = useState(false);
+            const [isDrawingActive, setIsDrawingActive] = useState(false);
+
+            // Initialize canvas for signature
+            useEffect(() => {
+                if (data.image && canvasRef.current) {
+                    const canvas = canvasRef.current;
+                    const ctx = canvas.getContext('2d');
+
+                    if (canvas.width === 0 || (data.signature && !isDrawingActive)) {
+                        canvas.width = 1000;
+                        canvas.height = 1000;
+                        ctx.lineCap = 'round';
+                        ctx.lineJoin = 'round';
+                        ctx.strokeStyle = '#000000';
+                        ctx.lineWidth = 5;
+
+                        // Restore signature if exists
+                        if (data.signature) {
+                            const img = new Image();
+                            img.onload = () => ctx.drawImage(img, 0, 0);
+                            img.src = data.signature;
+                        } else {
+                            // Clear canvas if no signature
+                            ctx.clearRect(0, 0, canvas.width, canvas.height);
+                        }
+                    } else if (!data.signature && !isDrawingActive) {
+                        // Explicitly clear if data.signature is null/empty
+                        ctx.clearRect(0, 0, canvas.width, canvas.height);
+                    }
+                }
+            }, [data.image, data.signature]);
+
+            const startDrawing = (e) => {
+                if (!isDrawing || !isEditable) return;
+                e.preventDefault();
+                e.stopPropagation();
+                setIsDrawingActive(true);
+
+                const canvas = canvasRef.current;
+                const ctx = canvas.getContext('2d');
+                const rect = canvas.getBoundingClientRect();
+
+                // Calculate position relative to canvas, accounting for transforms
+                // Since canvas is inside the transformed div, getBoundingClientRect gives the transformed rect
+                // We need to map client coordinates to canvas internal coordinates
+
+                const scaleX = canvas.width / rect.width;
+                const scaleY = canvas.height / rect.height;
+
+                const x = ((e.clientX || e.touches[0].clientX) - rect.left) * scaleX;
+                const y = ((e.clientY || e.touches[0].clientY) - rect.top) * scaleY;
+
+                ctx.beginPath();
+                ctx.moveTo(x, y);
+            };
+
+            const draw = (e) => {
+                if (!isDrawingActive || !isDrawing || !isEditable) return;
+                e.preventDefault();
+                e.stopPropagation();
+
+                const canvas = canvasRef.current;
+                const ctx = canvas.getContext('2d');
+                const rect = canvas.getBoundingClientRect();
+
+                const scaleX = canvas.width / rect.width;
+                const scaleY = canvas.height / rect.height;
+
+                const x = ((e.clientX || e.touches[0].clientX) - rect.left) * scaleX;
+                const y = ((e.clientY || e.touches[0].clientY) - rect.top) * scaleY;
+
+                ctx.lineTo(x, y);
+                ctx.stroke();
+            };
+
+            const stopDrawing = () => {
+                if (isDrawingActive) {
+                    setIsDrawingActive(false);
+                    // Save signature
+                    if (canvasRef.current) {
+                        const dataUrl = canvasRef.current.toDataURL();
+                        onChange('signature', dataUrl);
+                    }
+                }
+            };
+
+            const handleDownload = async (e) => {
+                e.stopPropagation();
+                if (downloading) return;
+                setDownloading(true);
+
+                // Wait for UI to update (hide buttons)
+                setTimeout(async () => {
+                    if (cardRef.current) {
+                        try {
+                            const canvas = await html2canvas(cardRef.current, {
+                                backgroundColor: null,
+                                scale: 2, // Higher quality
+                                useCORS: true,
+                            });
+                            const link = document.createElement('a');
+                            link.download = `polalog-${data.date}-${data.id}.png`;
+                            link.href = canvas.toDataURL('image/png');
+                            link.click();
+                        } catch (err) {
+                            console.error("Export failed", err);
+                        }
+                    }
+                    setDownloading(false);
+                }, 100);
+            };
+
+            // Dynamic classes for the image filter
+            const filterClass = FILTERS.find(f => f.name === data.filter)?.class || '';
+
+            return (
+                <div
+                    className={`group perspective-1000 w-[320px] h-[400px] ${className}`}
+                    style={style}
+                >
+                    <div className={`relative w-full h-full duration-700 transform-style-3d transition-transform ${isFlipped ? 'rotate-y-180' : ''}`}>
+
+                        {/* --- FRONT SIDE --- */}
+                        <div
+                            ref={cardRef}
+                            className="absolute w-full h-full bg-white shadow-xl backface-hidden flex flex-col p-4 pb-12 items-center justify-start border border-gray-200"
+                            style={{
+                                borderRadius: '2px',
+                                boxShadow: '5px 5px 15px rgba(0,0,0,0.15)'
+                            }}
+                        >
+                            {/* Washi Tape */}
+                            {data.hasTape && (
+                                <div className="absolute -top-3 -right-8 w-32 h-8 washi-tape rotate-[30deg] opacity-90 z-20 pointer-events-none"></div>
+                            )}
+
+                            {/* Image Area */}
+                            <div className={`w-full aspect-square bg-gray-100 overflow-hidden relative mb-4 shadow-inner border border-gray-100 ${isDrawing ? 'cursor-crosshair' : 'cursor-move'} touch-none`}
+                                onMouseDown={(e) => {
+                                    if (isDrawing) {
+                                        startDrawing(e);
+                                        document.addEventListener('mousemove', draw);
+                                        document.addEventListener('mouseup', () => {
+                                            stopDrawing();
+                                            document.removeEventListener('mousemove', draw);
+                                        }, { once: true });
+                                    } else {
+                                        if (!isEditable || !data.image) return;
+                                        e.preventDefault();
+                                        const startX = e.clientX;
+                                        const startY = e.clientY;
+                                        const startPos = { ...data.position };
+
+                                        const handleMove = (moveEvent) => {
+                                            const dx = moveEvent.clientX - startX;
+                                            const dy = moveEvent.clientY - startY;
+                                            onChange('position', {
+                                                x: startPos.x + dx,
+                                                y: startPos.y + dy
+                                            });
+                                        };
+
+                                        const handleUp = () => {
+                                            document.removeEventListener('mousemove', handleMove);
+                                            document.removeEventListener('mouseup', handleUp);
+                                        };
+
+                                        document.addEventListener('mousemove', handleMove);
+                                        document.addEventListener('mouseup', handleUp);
+                                    }
+                                }}
+                                onTouchStart={(e) => {
+                                    if (isDrawing) {
+                                        startDrawing(e);
+                                        const handleTouchMove = (te) => draw(te);
+                                        const handleTouchEnd = () => {
+                                            stopDrawing();
+                                            document.removeEventListener('touchmove', handleTouchMove);
+                                            document.removeEventListener('touchend', handleTouchEnd);
+                                        };
+                                        document.addEventListener('touchmove', handleTouchMove, { passive: false });
+                                        document.addEventListener('touchend', handleTouchEnd);
+                                    } else {
+                                        if (!isEditable || !data.image || e.touches.length === 0) return;
+                                        const touch = e.touches[0];
+                                        const startX = touch.clientX;
+                                        const startY = touch.clientY;
+                                        const startPos = { ...data.position };
+
+                                        const handleTouchMove = (moveEvent) => {
+                                            if (moveEvent.touches.length === 0) return;
+                                            moveEvent.preventDefault();
+
+                                            const t = moveEvent.touches[0];
+                                            const dx = t.clientX - startX;
+                                            const dy = t.clientY - startY;
+
+                                            onChange('position', {
+                                                x: startPos.x + dx,
+                                                y: startPos.y + dy
+                                            });
+                                        };
+
+                                        const handleTouchEnd = () => {
+                                            document.removeEventListener('touchmove', handleTouchMove);
+                                            document.removeEventListener('touchend', handleTouchEnd);
+                                        };
+
+                                        document.addEventListener('touchmove', handleTouchMove, { passive: false });
+                                        document.addEventListener('touchend', handleTouchEnd);
+                                    }
+                                }}
+                            >
+                                {data.image ? (
+                                    <div
+                                        className="w-full h-full flex items-center justify-center pointer-events-none"
+                                        style={{
+                                            transform: `translate(${data.position?.x || 0}px, ${data.position?.y || 0}px) scale(${data.scale || 1})`,
+                                            transformOrigin: 'center'
+                                        }}
+                                    >
+                                        <img
+                                            src={data.image}
+                                            alt="Memory"
+                                            className={`max-w-none ${data.aspectRatio > 1 ? 'h-full w-auto' : 'w-full h-auto'} ${filterClass}`}
+                                            draggable="false"
+                                        />
+                                        {/* Signature Canvas Layer */}
+                                        <canvas
+                                            ref={canvasRef}
+                                            className="absolute inset-0 w-full h-full pointer-events-auto"
+                                            style={{ pointerEvents: isDrawing ? 'auto' : 'none' }}
+                                        />
+                                    </div>
+                                ) : (
+                                    <div className="w-full h-full flex items-center justify-center text-gray-300 font-hand text-2xl pointer-events-none">
+                                        No Image
+                                    </div>
+                                )}
+
+                                {/* Stickers Layer - Outside transform container so they stay relative to frame? 
+                                    Or inside? User said "on the photo". But usually stickers are on top of everything.
+                                    Let's put them absolute on top of the image area container.
+                                */}
+                                {data.stickers && data.stickers.map(sticker => (
+                                    <div
+                                        key={sticker.id}
+                                        className="absolute z-20 cursor-move touch-none"
+                                        style={{
+                                            left: sticker.x,
+                                            top: sticker.y,
+                                            transform: `translate(-50%, -50%) scale(${sticker.scale}) rotate(${sticker.rotation}deg)`,
+                                        }}
+                                        onMouseDown={(e) => {
+                                            if (!isEditable) return;
+                                            e.stopPropagation();
+                                            e.preventDefault();
+                                            const startX = e.clientX;
+                                            const startY = e.clientY;
+                                            const startLeft = sticker.x;
+                                            const startTop = sticker.y;
+
+                                            const handleMove = (me) => {
+                                                onStickerMove(sticker.id, {
+                                                    x: startLeft + (me.clientX - startX),
+                                                    y: startTop + (me.clientY - startY)
+                                                });
+                                            };
+
+                                            const handleUp = () => {
+                                                document.removeEventListener('mousemove', handleMove);
+                                                document.removeEventListener('mouseup', handleUp);
+                                            };
+
+                                            document.addEventListener('mousemove', handleMove);
+                                            document.addEventListener('mouseup', handleUp);
+                                        }}
+                                        onTouchStart={(e) => {
+                                            if (!isEditable) return;
+                                            e.stopPropagation();
+                                            const touch = e.touches[0];
+                                            const startX = touch.clientX;
+                                            const startY = touch.clientY;
+                                            const startLeft = sticker.x;
+                                            const startTop = sticker.y;
+
+                                            const handleMove = (me) => {
+                                                const t = me.touches[0];
+                                                onStickerMove(sticker.id, {
+                                                    x: startLeft + (t.clientX - startX),
+                                                    y: startTop + (t.clientY - startY)
+                                                });
+                                            };
+
+                                            const handleEnd = () => {
+                                                document.removeEventListener('touchmove', handleMove);
+                                                document.removeEventListener('touchend', handleEnd);
+                                            };
+
+                                            document.addEventListener('touchmove', handleMove);
+                                            document.addEventListener('touchend', handleEnd);
+                                        }}
+                                    >
+                                        <img src={sticker.image} alt="sticker" className="w-24 h-24 object-contain drop-shadow-md pointer-events-none" />
+                                    </div>
+                                ))}
+
+                                {/* Retro Date Stamp */}
+                                <div className="absolute bottom-2 right-3 font-mono text-xl text-retroCoral tracking-widest opacity-90 drop-shadow-sm pointer-events-none select-none z-10">
+                                    {data.date}
+                                </div>
+                            </div>
+
+                            {/* Caption Area */}
+                            <div className="w-full px-2 relative">
+                                {isEditable ? (
+                                    <input
+                                        type="text"
+                                        value={data.caption}
+                                        onChange={(e) => onChange('caption', e.target.value)}
+                                        placeholder="Write a caption..."
+                                        className="w-full text-center font-hand text-2xl text-gray-700 bg-transparent border-b border-transparent hover:border-gray-200 focus:border-retroMint focus:outline-none transition-colors placeholder-gray-300"
+                                        maxLength={30}
+                                        onClick={(e) => e.stopPropagation()}
+                                    />
+                                ) : (
+                                    <p className="w-full text-center font-hand text-2xl text-gray-800 truncate">
+                                        {data.caption || "Untitled Memory"}
+                                    </p>
+                                )}
+                            </div>
+
+                            {/* Download Button (Only on saved cards, hidden during capture) */}
+                            {!isEditable && !downloading && (
+                                <button
+                                    onClick={handleDownload}
+                                    className="absolute bottom-2 right-2 p-2 text-gray-400 hover:text-retroMint transition-colors z-30 opacity-0 group-hover:opacity-100"
+                                    title="Download Image"
+                                >
+                                    <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
+                                </button>
+                            )}
+                        </div>
+
+                        {/* --- BACK SIDE --- */}
+                        <div
+                            className="absolute w-full h-full bg-[#fdfdfd] shadow-xl rotate-y-180 backface-hidden p-6 border border-gray-200 flex flex-col"
+                            style={{
+                                borderRadius: '2px',
+                                boxShadow: '-5px 5px 15px rgba(0,0,0,0.1)'
+                            }}
+                        >
+                            <div className="flex-1 ruled-paper w-full h-full relative">
+                                {isEditable ? (
+                                    <div className="relative w-full h-full">
+                                        <textarea
+                                            value={data.journal}
+                                            onChange={(e) => {
+                                                if (e.target.value.length <= 140) {
+                                                    onChange('journal', e.target.value);
+                                                }
+                                            }}
+                                            placeholder="Dear Diary..."
+                                            maxLength={140}
+                                            className="w-full h-full bg-transparent font-hand text-xl text-gray-700 leading-[1.5em] resize-none focus:outline-none no-scrollbar"
+                                            onClick={(e) => e.stopPropagation()}
+                                        />
+                                        <div className="absolute bottom-1 right-1 font-mono text-xs text-gray-400">
+                                            {data.journal?.length || 0}/140
+                                        </div>
+                                    </div>
+                                ) : (
+                                    <div className="w-full h-full font-hand text-xl text-gray-700 leading-[1.5em] overflow-y-auto no-scrollbar whitespace-pre-wrap">
+                                        {data.journal || "No journal entry..."}
+                                    </div>
+                                )}
+                            </div>
+                            <div className="mt-2 text-center font-mono text-gray-400 text-sm">
+                                {data.date} • PolaLog
+                            </div>
+                        </div>
+
+                    </div>
+                </div>
+            );
+        };
+
+        // 2. Gallery Item Component (Wrapper for individual state)
+        const GalleryItem = ({ card, onDelete }) => {
+            const [flipped, setFlipped] = useState(false);
+
+            return (
+                <div className="relative group flex justify-center">
+                    {/* Delete Button */}
+                    <button
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            onDelete(card.id);
+                        }}
+                        className="absolute -top-2 -right-2 z-20 w-8 h-8 bg-red-400 text-white rounded-full flex items-center justify-center shadow-md opacity-0 group-hover:opacity-100 transition-opacity hover:bg-red-500 cursor-pointer"
+                        title="Delete Memory"
+                    >
+                        ×
+                    </button>
+
+                    <PolaroidCard
+                        data={card}
+                        isFlipped={flipped}
+                        onFlip={() => setFlipped(!flipped)}
+                        isEditable={false}
+                        style={{
+                            transform: `rotate(${card.rotation}deg)`,
+                            transition: 'transform 0.3s ease'
+                        }}
+                        className="hover:z-10 hover:scale-105 transition-transform duration-300"
+                    />
+                </div>
+            );
+        };
+
+        // 3. Camera Modal Component
+        const CameraModal = ({ onCapture, onClose }) => {
+            const videoRef = useRef(null);
+            const canvasRef = useRef(null);
+            const [stream, setStream] = useState(null);
+
+            useEffect(() => {
+                const startCamera = async () => {
+                    try {
+                        const mediaStream = await navigator.mediaDevices.getUserMedia({
+                            video: { facingMode: "user" },
+                            audio: false
+                        });
+                        setStream(mediaStream);
+                        if (videoRef.current) {
+                            videoRef.current.srcObject = mediaStream;
+                        }
+                    } catch (err) {
+                        console.error("Camera error:", err);
+                        alert("Unable to access camera. Please ensure you have granted permission.");
+                        onClose();
+                    }
+                };
+
+                startCamera();
+
+                return () => {
+                    if (stream) {
+                        stream.getTracks().forEach(track => track.stop());
+                    }
+                };
+            }, []);
+
+            const takePhoto = () => {
+                if (videoRef.current && canvasRef.current) {
+                    const video = videoRef.current;
+                    const canvas = canvasRef.current;
+                    const context = canvas.getContext('2d');
+
+                    canvas.width = video.videoWidth;
+                    canvas.height = video.videoHeight;
+                    context.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+                    const dataUrl = canvas.toDataURL('image/png');
+                    onCapture(dataUrl);
+                }
+            };
+
+            return (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+                    <div className="bg-white rounded-3xl overflow-hidden shadow-2xl max-w-lg w-full relative flex flex-col">
+                        <div className="p-4 bg-retroDark text-white flex justify-between items-center">
+                            <h3 className="font-hand text-2xl">Take a Photo</h3>
+                            <button onClick={onClose} className="text-white hover:text-retroCoral text-2xl">×</button>
+                        </div>
+                        <div className="relative bg-black aspect-[3/4] flex items-center justify-center overflow-hidden">
+                            <video
+                                ref={videoRef}
+                                autoPlay
+                                playsInline
+                                className="absolute inset-0 w-full h-full object-cover transform scale-x-[-1]"
+                            />
+                            <canvas ref={canvasRef} className="hidden" />
+                        </div>
+                        <div className="p-6 bg-white flex justify-center items-center gap-8">
+                            <button
+                                onClick={takePhoto}
+                                className="w-16 h-16 rounded-full bg-retroCoral border-4 border-white shadow-[0_0_0_4px_rgba(233,114,76,0.5)] hover:scale-105 transition-transform flex items-center justify-center"
+                            >
+                                <span className="text-2xl">📸</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        // 4. Sticker Generator Modal
+        const StickerGenerator = ({ onGenerate, onClose }) => {
+            const [prompt, setPrompt] = useState('');
+            const [loading, setLoading] = useState(false);
+            // Hardcoded API Key as requested
+            const API_KEY = 'AIzaSyBKA01Aj631CQBYGaprKERmUVfl0Rc62ow';
+
+            const removeGreenBackground = (imageSrc) => {
+                return new Promise((resolve) => {
+                    const img = new Image();
+                    img.crossOrigin = "Anonymous";
+                    img.onload = () => {
+                        const canvas = document.createElement('canvas');
+                        canvas.width = img.width;
+                        canvas.height = img.height;
+                        const ctx = canvas.getContext('2d');
+                        ctx.drawImage(img, 0, 0);
+
+                        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+                        const data = imageData.data;
+
+                        // Green screen removal to preserve white sticker border
+                        for (let i = 0; i < data.length; i += 4) {
+                            const r = data[i];
+                            const g = data[i + 1];
+                            const b = data[i + 2];
+
+                            // Detect bright green background (approx #00FF00)
+                            // Green channel should be dominant and bright
+                            // Red and Blue channels should be relatively low
+                            if (g > 180 && r < 150 && b < 150 && g > r + 30 && g > b + 30) {
+                                data[i + 3] = 0; // Transparent
+                            }
+                        }
+
+                        ctx.putImageData(imageData, 0, 0);
+                        resolve(canvas.toDataURL());
+                    };
+                    img.onerror = () => resolve(imageSrc); // Fallback to original if error
+                    img.src = imageSrc;
+                });
+            };
+
+            const handleGenerate = async () => {
+                if (!prompt) return;
+                setLoading(true);
+                try {
+                    // Use window.GoogleGenAI injected by module script
+                    if (!window.GoogleGenAI) {
+                        throw new Error("Google GenAI SDK not loaded");
+                    }
+
+                    const ai = new window.GoogleGenAI({ apiKey: API_KEY });
+
+                    // Prompt engineering for sticker style with green screen background
+                    // We ask for green background so we can remove it and keep the white border
+                    const fullPrompt = `Generate a high-quality die-cut sticker of ${prompt}. The sticker MUST have a thick white border around the subject. The background MUST be a solid, bright lime green color (hex #00FF00) for easy removal. Vector art style, flat design, vibrant colors.`;
+
+                    const response = await ai.models.generateContent({
+                        model: "gemini-2.5-flash-image",
+                        contents: fullPrompt,
+                    });
+
+                    console.log("Generated:", response);
+
+                    let imageUrl = null;
+                    if (response.candidates?.[0]?.content?.parts) {
+                        for (const part of response.candidates[0].content.parts) {
+                            if (part.inlineData) {
+                                const base64EncodeString = part.inlineData.data;
+                                const mimeType = part.inlineData.mimeType || 'image/png';
+                                imageUrl = `data:${mimeType};base64,${base64EncodeString}`;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (imageUrl) {
+                        // Process image to remove green background
+                        const processedImage = await removeGreenBackground(imageUrl);
+                        onGenerate(processedImage);
+                        onClose();
+                    } else {
+                        throw new Error("No image data found in response");
+                    }
+
+                } catch (err) {
+                    console.error("Generation failed", err);
+                    alert("AI generation failed (Check console). Using fallback sticker.");
+                    // Fallback
+                    const mockImage = `https://api.dicebear.com/7.x/fun-emoji/svg?seed=${encodeURIComponent(prompt)}`;
+                    onGenerate(mockImage);
+                    onClose();
+                } finally {
+                    setLoading(false);
+                }
+            };
+
+            return (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+                    <div className="bg-white rounded-2xl p-6 max-w-sm w-full shadow-xl">
+                        <h3 className="font-hand text-2xl mb-4 text-retroDark">✨ Sticker Magic</h3>
+
+                        <div className="space-y-4">
+                            <div>
+                                <label className="block text-sm text-gray-500 mb-1">What do you want?</label>
+                                <input
+                                    type="text"
+                                    value={prompt}
+                                    onChange={(e) => setPrompt(e.target.value)}
+                                    placeholder="e.g., A happy cat, a slice of pizza..."
+                                    className="w-full p-3 border border-gray-200 rounded-xl focus:outline-none focus:border-retroMint"
+                                />
+                            </div>
+
+                            <div className="flex gap-3 pt-2">
+                                <button
+                                    onClick={onClose}
+                                    className="flex-1 py-2 text-gray-500 hover:bg-gray-100 rounded-xl transition-colors"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    onClick={handleGenerate}
+                                    disabled={loading || !prompt}
+                                    className="flex-1 py-2 bg-retroMint text-white rounded-xl font-medium shadow-md hover:bg-blue-400 disabled:opacity-50 transition-colors flex items-center justify-center gap-2"
+                                >
+                                    {loading ? 'Magic...' : 'Generate ✨'}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        // 5. Main Application
+        const App = () => {
+            // State
+            const [cards, setCards] = useState([]);
+            const [isFlipped, setIsFlipped] = useState(false);
+            const [showCamera, setShowCamera] = useState(false);
+            const [showStickerGen, setShowStickerGen] = useState(false);
+            const [isDrawing, setIsDrawing] = useState(false);
+            const [isLoading, setIsLoading] = useState(true);
+            const [isSaving, setIsSaving] = useState(false);
+
+            const [currentCard, setCurrentCard] = useState({
+                id: null,
+                image: null,
+                caption: '',
+                journal: '',
+                date: formatDate(),
+                filter: 'Normal',
+                hasTape: false,
+                position: { x: 0, y: 0 },
+                scale: 1,
+                aspectRatio: 1,
+                signature: null,
+                stickers: []
+            });
+
+            // Load cards from API on mount
+            useEffect(() => {
+                const loadCards = async () => {
+                    try {
+                        const data = await PolaLogAPI.fetchCards();
+                        setCards(data);
+                    } catch (err) {
+                        console.error('Failed to load cards:', err);
+                        // Fallback to localStorage
+                        try {
+                            const cached = localStorage.getItem('polalog_cards');
+                            if (cached) setCards(JSON.parse(cached));
+                        } catch (e) { }
+                    } finally {
+                        setIsLoading(false);
+                    }
+                };
+                loadCards();
+            }, []);
+
+            // Handlers
+            const handleImageUpload = (e) => {
+                const file = e.target.files[0];
+                if (file) {
+                    const reader = new FileReader();
+                    reader.onloadend = () => {
+                        const img = new Image();
+                        img.onload = () => {
+                            const aspect = img.width / img.height;
+                            setCurrentCard(prev => ({
+                                ...prev,
+                                image: reader.result,
+                                aspectRatio: aspect,
+                                scale: 1,
+                                position: { x: 0, y: 0 },
+                                signature: null
+                            }));
+                        };
+                        img.src = reader.result;
+                    };
+                    reader.readAsDataURL(file);
+                }
+            };
+
+            const handleChange = (field, value) => {
+                setCurrentCard(prev => ({ ...prev, [field]: value }));
+            };
+
+            const handleStickerMove = (id, newPos) => {
+                setCurrentCard(prev => ({
+                    ...prev,
+                    stickers: prev.stickers.map(s => s.id === id ? { ...s, x: newPos.x, y: newPos.y } : s)
+                }));
+            };
+
+            const addSticker = (imageUrl) => {
+                const newSticker = {
+                    id: generateId(),
+                    image: imageUrl,
+                    x: 160, // Center
+                    y: 160,
+                    scale: 1,
+                    rotation: (Math.random() * 20) - 10
+                };
+                setCurrentCard(prev => ({
+                    ...prev,
+                    stickers: [...prev.stickers, newSticker]
+                }));
+            };
+
+            const toggleFlip = () => setIsFlipped(!isFlipped);
+
+            const saveCard = async () => {
+                if (!currentCard.image) {
+                    alert("Please upload an image first!");
+                    return;
+                }
+                if (isSaving) return;
+                setIsSaving(true);
+
+                const newCard = {
+                    ...currentCard,
+                    rotation: Math.random() * 6 - 3
+                };
+
+                try {
+                    const savedCard = await PolaLogAPI.createCard(newCard);
+                    setCards(prev => [savedCard, ...prev]);
+                } catch (err) {
+                    console.error('Failed to save card:', err);
+                    alert('Failed to save. Please check your connection and try again.');
+                    setIsSaving(false);
+                    return;
+                }
+
+                // Reset current card
+                setCurrentCard({
+                    id: null,
+                    image: null,
+                    caption: '',
+                    journal: '',
+                    date: formatDate(),
+                    filter: 'Normal',
+                    hasTape: false,
+                    position: { x: 0, y: 0 },
+                    scale: 1,
+                    aspectRatio: 1,
+                    signature: null,
+                    stickers: []
+                });
+                setIsFlipped(false);
+                setIsSaving(false);
+            };
+
+            const deleteCard = async (id) => {
+                if (confirm("Delete this memory?")) {
+                    try {
+                        await PolaLogAPI.deleteCard(id);
+                        setCards(prev => prev.filter(c => c.id !== id));
+                    } catch (err) {
+                        console.error('Failed to delete card:', err);
+                        alert('Failed to delete. Please try again.');
+                    }
+                }
+            };
+
+            // --- Render ---
+            return (
+                <div className="max-w-6xl mx-auto px-4 py-8 flex flex-col gap-12">
+
+                    {/* Header */}
+                    <header className="text-center mb-8">
+                        <div className="inline-flex flex-col items-center">
+                            <h1 className="font-hand font-bold text-7xl text-retroDark leading-none drop-shadow-sm">
+                                Pola<span className="text-retroCoral">Log</span>
+                            </h1>
+                            {/* Retro Rainbow Strip */}
+                            <div className="flex w-full h-2 mt-2 rounded-sm overflow-hidden shadow-sm opacity-90">
+                                <div className="flex-1 bg-[#db2d43]"></div> {/* Red */}
+                                <div className="flex-1 bg-[#fcd258]"></div> {/* Yellow */}
+                                <div className="flex-1 bg-[#35a06d]"></div> {/* Green */}
+                                <div className="flex-1 bg-[#2a5c8d]"></div> {/* Blue */}
+                            </div>
+                        </div>
+                        <p className="font-mono text-xl text-gray-500 tracking-wider mt-4">CAPTURE • CREATE • REMEMBER</p>
+                    </header>
+
+                    {/* CREATION STUDIO */}
+                    <section className="flex flex-col lg:flex-row items-center justify-center gap-12 bg-white/50 p-8 rounded-3xl shadow-sm backdrop-blur-sm border border-white/60">
+
+                        {/* Camera Modal */}
+                        {showCamera && (
+                            <CameraModal
+                                onCapture={(imgData) => {
+                                    const img = new Image();
+                                    img.onload = () => {
+                                        const aspect = img.width / img.height;
+                                        setCurrentCard(prev => ({
+                                            ...prev,
+                                            image: imgData,
+                                            aspectRatio: aspect,
+                                            scale: 1,
+                                            position: { x: 0, y: 0 },
+                                            signature: null
+                                        }));
+                                    };
+                                    img.src = imgData;
+                                    setShowCamera(false);
+                                }}
+                                onClose={() => setShowCamera(false)}
+                            />
+                        )}
+
+                        {/* Sticker Generator Modal */}
+                        {showStickerGen && (
+                            <StickerGenerator
+                                onGenerate={addSticker}
+                                onClose={() => setShowStickerGen(false)}
+                            />
+                        )}
+
+                        {/* Editor Controls */}
+                        <div className="w-full max-w-md space-y-6 order-2 lg:order-1">
+                            <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 space-y-4">
+                                <h2 className="font-sans font-bold text-gray-800 text-lg flex items-center gap-2">
+                                    <span className="text-2xl">📸</span> Studio Controls
+                                </h2>
+
+                                {/* Upload */}
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-600 mb-2">1. Choose Photo</label>
+                                    <div className="flex items-center gap-3">
+                                        <div className="flex-1">
+                                            <input
+                                                type="file"
+                                                accept="image/*"
+                                                onChange={handleImageUpload}
+                                                className="block w-full text-sm text-gray-500
+                                                file:mr-4 file:py-2 file:px-4
+                                                file:rounded-full file:border-0
+                                                file:text-sm file:font-semibold
+                                                file:bg-retroMint file:text-white
+                                                hover:file:bg-blue-400 cursor-pointer"
+                                            />
+                                        </div>
+                                        <button
+                                            onClick={() => setShowCamera(true)}
+                                            className="w-10 h-10 rounded-full bg-retroYellow text-white flex items-center justify-center shadow-md hover:bg-yellow-500 transition-colors"
+                                            title="Take Photo"
+                                        >
+                                            📷
+                                        </button>
+                                    </div>
+                                </div>
+
+                                {/* Zoom Control */}
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-600 mb-2">Scale Photo</label>
+                                    <div className="flex items-center gap-3">
+                                        <span className="text-xs text-gray-400">0.5x</span>
+                                        <input
+                                            type="range"
+                                            min="0.5"
+                                            max="3"
+                                            step="0.1"
+                                            value={currentCard.scale || 1}
+                                            onChange={(e) => handleChange('scale', parseFloat(e.target.value))}
+                                            className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-retroMint"
+                                        />
+                                        <span className="text-xs text-gray-400">3x</span>
+                                    </div>
+                                </div>
+
+                                {/* Filters */}
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-600 mb-2">2. Apply Filter</label>
+                                    <div className="flex flex-wrap gap-2">
+                                        {FILTERS.map(f => (
+                                            <button
+                                                key={f.name}
+                                                onClick={() => handleChange('filter', f.name)}
+                                                className={`px-3 py-1 rounded-full text-sm font-medium transition-all ${currentCard.filter === f.name
+                                                        ? 'bg-retroYellow text-retroDark shadow-md scale-105'
+                                                        : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                                                    }`}
+                                            >
+                                                {f.name}
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+
+                                {/* Decorate */}
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-600 mb-2">3. Decorate & Write</label>
+                                    <div className="grid grid-cols-2 gap-3 mb-3">
+                                        <button
+                                            onClick={() => setIsDrawing(!isDrawing)}
+                                            className={`py-2 rounded-xl border-2 font-medium transition-colors flex items-center justify-center gap-2 ${isDrawing
+                                                    ? 'border-retroCoral bg-retroCoral/10 text-retroCoral'
+                                                    : 'border-gray-200 text-gray-500 hover:border-gray-300'
+                                                }`}
+                                        >
+                                            <span>✍️</span> {isDrawing ? 'Done Signing' : 'Sign Photo'}
+                                        </button>
+                                        <button
+                                            onClick={() => handleChange('signature', null)}
+                                            className="py-2 rounded-xl border-2 border-gray-200 text-gray-400 font-medium hover:border-red-200 hover:text-red-400 transition-colors"
+                                            title="Clear Signature"
+                                        >
+                                            Clear Sig.
+                                        </button>
+                                    </div>
+
+                                    <div className="flex gap-3">
+                                        <button
+                                            onClick={() => setShowStickerGen(true)}
+                                            className="flex-1 py-2 rounded-xl border-2 border-purple-200 text-purple-500 font-medium hover:bg-purple-50 transition-colors flex items-center justify-center gap-2"
+                                        >
+                                            <span>✨</span> AI Stickers
+                                        </button>
+                                        <button
+                                            onClick={() => handleChange('hasTape', !currentCard.hasTape)}
+                                            className={`flex-1 py-2 rounded-xl border-2 font-medium transition-colors ${currentCard.hasTape
+                                                    ? 'border-retroYellow bg-retroYellow/10 text-yellow-700'
+                                                    : 'border-gray-200 text-gray-500 hover:border-gray-300'
+                                                }`}
+                                        >
+                                            {currentCard.hasTape ? 'No Tape' : 'Add Tape'}
+                                        </button>
+                                    </div>
+                                    <button
+                                        onClick={toggleFlip}
+                                        className="w-full mt-3 py-2 rounded-xl border-2 border-retroMint text-retroMint font-medium hover:bg-retroMint hover:text-white transition-colors"
+                                    >
+                                        Flip Card ↻
+                                    </button>
+                                </div>
+
+                                {/* Save Action */}
+                                <button
+                                    onClick={saveCard}
+                                    disabled={isSaving}
+                                    className={`w-full py-3 bg-retroCoral text-white rounded-xl font-bold text-lg shadow-lg hover:shadow-xl hover:bg-orange-500 transition-all transform hover:-translate-y-1 active:translate-y-0 flex items-center justify-center gap-2 ${isSaving ? 'opacity-50 cursor-not-allowed' : ''}`}
+                                >
+                                    <span>🖨️</span> {isSaving ? 'Saving...' : 'Print & Save Memory'}
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* Live Preview */}
+                        <div className="order-1 lg:order-2 relative z-10">
+                            <div className="absolute -top-6 -left-6 text-gray-300 font-hand text-3xl -rotate-12 z-0">Preview</div>
+                            <PolaroidCard
+                                data={currentCard}
+                                isFlipped={isFlipped}
+                                onFlip={toggleFlip}
+                                isEditable={true}
+                                onChange={handleChange}
+                                className="shadow-2xl"
+                                isDrawing={isDrawing}
+                                onStickerMove={handleStickerMove}
+                            />
+                        </div>
+                    </section>
+
+                    {/* MEMORY GALLERY */}
+                    <section>
+                        <div className="flex items-center gap-4 mb-8">
+                            <h2 className="font-hand font-bold text-4xl text-retroDark">Memory Gallery</h2>
+                            <div className="h-px bg-gray-300 flex-1"></div>
+                            <span className="font-mono text-gray-400">{cards.length} Memories</span>
+                        </div>
+
+                        {isLoading ? (
+                            <div className="text-center py-20 opacity-50">
+                                <p className="font-hand text-3xl text-gray-400">Loading memories...</p>
+                                <div className="mt-4 flex justify-center">
+                                    <div className="w-8 h-8 border-4 border-retroCoral border-t-transparent rounded-full animate-spin"></div>
+                                </div>
+                            </div>
+                        ) : cards.length === 0 ? (
+                            <div className="text-center py-20 opacity-50">
+                                <p className="font-hand text-3xl text-gray-400">Your gallery is empty...</p>
+                                <p className="font-mono text-gray-400 mt-2">Create your first memory above!</p>
+                            </div>
+                        ) : (
+                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-16 p-8 pb-20">
+                                {cards.map((card) => (
+                                    <GalleryItem
+                                        key={card.id}
+                                        card={card}
+                                        onDelete={deleteCard}
+                                    />
+                                ))}
+                            </div>
+                        )}
+                    </section>
+
+                    <footer className="text-center py-8 font-mono text-gray-400 text-sm">
+                        <p>Built with React & Tailwind • PolaLog © 2027</p>
+                    </footer>
+                </div>
+            );
+        };
+
+        const root = createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+
+</html>

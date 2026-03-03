@@ -1,0 +1,5 @@
+{
+  "name": "PolaLog",
+  "description": "A retro Polaroid journaling app with camera support.",
+  "requestFramePermissions": ["camera"]
+}
